@@ -104,7 +104,19 @@ jobs:
         env:
           IMAGE: ${{ steps.meta.outputs.tags }}
         run: |
+          echo "Docker image: $IMAGE"
+          echo "Image name: ${IMAGE%:*}"
+
+          echo "Images before substitution:"
+          kustomize build . | grep 'image:'
+
           kustomize edit set image "${IMAGE%:*}=${IMAGE}"
+
+          echo "Updated kustomization.yaml:"
+          cat kustomization.yaml
+
+          echo "Images after substitution:"
+          kustomize build . | grep 'image:'
 
       - name: Bake manifests with Kustomize
         uses: azure/k8s-bake@v4.1.1
@@ -112,6 +124,22 @@ jobs:
           renderEngine: 'kustomize'
           kustomizationPath: 'kustomize/overlays/${{ steps.environment.outputs.result }}/${{ env.ORG}}'
         id: bake
+
+      - name: Verify baked manifests
+        env:
+          MANIFEST: ${{ steps.bake.outputs.manifestsBundle }}
+          IMAGE: ${{ steps.meta.outputs.tags }}
+        run: |
+          echo "Expected image: $IMAGE"
+          echo "Manifest file: $MANIFEST"
+
+          echo "Images in baked manifest:"
+          grep -n 'image:' "$MANIFEST"
+
+          if ! grep -Fq "$IMAGE" "$MANIFEST"; then
+            echo "::error::Expected image not found in baked manifest"
+            exit 1
+          fi
 
       - uses: azure/login@v3.1.0
         with:
@@ -135,3 +163,18 @@ jobs:
           manifests: ${{ steps.bake.outputs.manifestsBundle }}
           namespace: ${{ env.ORG }}
           action: deploy
+
+      - name: Debug deployed images
+        if: always()
+        run: |
+          echo "Deployments:"
+          kubectl get deployments -n "$ORG" \
+            -o custom-columns='NAME:.metadata.name,IMAGE:.spec.template.spec.containers[*].image'
+
+          echo "ReplicaSets:"
+          kubectl get replicasets -n "$ORG" \
+            -o custom-columns='NAME:.metadata.name,IMAGE:.spec.template.spec.containers[*].image'
+
+          echo "Pods:"
+          kubectl get pods -n "$ORG" \
+            -o custom-columns='NAME:.metadata.name,IMAGE:.spec.containers[*].image'
