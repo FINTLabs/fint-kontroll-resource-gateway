@@ -96,6 +96,16 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
+      - name: Setup Kustomize
+        uses: imranismail/setup-kustomize@v2
+
+      - name: Set Kustomize image
+        working-directory: kustomize/overlays/${{ steps.environment.outputs.result }}/${{ env.ORG }}
+        env:
+          IMAGE: ${{ steps.meta.outputs.tags }}
+        run: |
+          kustomize edit set image "${IMAGE%:*}=${IMAGE}"
+
       - name: Bake manifests with Kustomize
         uses: azure/k8s-bake@v4.1.1
         with:
@@ -123,7 +133,5 @@ jobs:
         uses: azure/k8s-deploy@v7.0.1
         with:
           manifests: ${{ steps.bake.outputs.manifestsBundle }}
-          images: |
-            ${{ steps.meta.outputs.tags }}
           namespace: ${{ env.ORG }}
           action: deploy
