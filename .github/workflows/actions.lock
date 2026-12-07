@@ -26,6 +26,7 @@ workflows:
         - 'docker/build-push-action@v6.19.2'
         - 'docker/login-action@v4.8.0'
         - 'docker/metadata-action@v6.2.0'
+        - 'imranismail/setup-kustomize@v2.1.0'
 dependencies:
     'actions/checkout@v7.0.1':
         ref: 'v7.0.1'
@@ -82,6 +83,11 @@ dependencies:
         commit: 'sha1-dc802804100637a589fabce1cb79ff13a1411302'
         owner_id: 5429470
         repo_id: 306769011
+    'imranismail/setup-kustomize@v2.1.0':
+        ref: 'v2.1.0'
+        commit: 'sha1-2ba527d4d055ab63514ba50a99456fc35684947f'
+        owner_id: 6883647
+        repo_id: 206381583
     'slackapi/slack-github-action@v3.0.3':
         ref: 'v3.0.3'
         commit: 'sha1-45a88b9581bfab2566dc881e2cd66d334e621e2c'
