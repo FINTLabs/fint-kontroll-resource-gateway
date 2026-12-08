@@ -1,12 +1,13 @@
+
 name: MD
 
 on:
   workflow_dispatch:
     inputs:
       cluster:
-        description: 'Select and environment'
+        description: 'Select an environment'
         required: true
-        default: 'warning'
+        default: 'aks-beta-fint-2021-11-23'
         type: choice
         options:
           - aks-beta-fint-2021-11-23
@@ -14,7 +15,7 @@ on:
       org:
         description: 'Select organisation'
         required: true
-        default: 'warning'
+        default: 'fintlabs-no'
         type: choice
         options:
           - fintlabs-no
@@ -34,13 +35,14 @@ env:
 jobs:
   cd:
     runs-on: ubuntu-latest
+
     permissions:
       contents: read
       packages: write
 
     steps:
-      - uses: actions/github-script@v9
-        name: Get resource group name
+      - name: Get resource group name
+        uses: actions/github-script@v9.0.0
         id: rg
         with:
           script: |
@@ -48,48 +50,35 @@ jobs:
             return `rg-${a[0]}-${a[1]}`
           result-encoding: string
 
-      - uses: actions/github-script@v9
-        name: Get environment
+      - name: Get environment
+        uses: actions/github-script@v9.0.0
         id: environment
         with:
           script: |
             const a = '${{ inputs.cluster }}'.split('-')
             return `${a[1]}`
           result-encoding: string
-      - uses: actions/github-script@v9
-        name: Get auth
-        id: auth
-        with:
-          script: |
-            const e = '${{ steps.environment.outputs.result }}'.toUpperCase()
-            return `secrets.AKS_${e}_FINT_GITHUB`
-          result-encoding: string
 
-      - run: |
-          echo "Cluster: $CLUSTER_NAME"
-          echo "Resource group: ${{ steps.rg.outputs.result }}"
-          echo "Environment: ${{ steps.environment.outputs.result }}"
-          echo "OrgId: $ORG"
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7.0.1
 
       - name: Log in to the Container registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata (tags, labels) for Docker
+      - name: Extract metadata for Docker
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@v6.2.0
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
             type=sha,enable=true,priority=100,prefix=sha-,suffix=,format=short
 
       - name: Build and push Docker image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v6.19.2
         with:
           context: .
           push: true
@@ -97,22 +86,43 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
 
       - name: Bake manifests with Kustomize
-        uses: azure/k8s-bake@v3
+        uses: azure/k8s-bake@v4.1.1
+        id: bake
         with:
           renderEngine: 'kustomize'
-          kustomizationPath: 'kustomize/overlays/${{ steps.environment.outputs.result }}/${{ env.ORG}}'
-        id: bake
+          kustomizationPath: 'kustomize/overlays/${{ steps.environment.outputs.result }}/${{ env.ORG }}'
 
-      - uses: azure/login@v2
+      - name: Replace and verify image in baked manifest
+        env:
+          MANIFEST: ${{ steps.bake.outputs.manifestsBundle }}
+          IMAGE: ${{ steps.meta.outputs.tags }}
+        run: |
+          IMAGE_REPOSITORY="${IMAGE%:*}"
+
+          sed -i "s|${IMAGE_REPOSITORY}:latest|${IMAGE}|g" "$MANIFEST"
+
+          if ! grep -Fq "$IMAGE" "$MANIFEST"; then
+            echo "::error::Expected image not found in baked manifest"
+            exit 1
+          fi
+
+          if grep -Fq "${IMAGE_REPOSITORY}:latest" "$MANIFEST"; then
+            echo "::error::Manifest still contains latest image"
+            exit 1
+          fi
+
+      - name: Azure login
+        uses: azure/login@v3.1.0
         with:
           creds: "${{ secrets[format('AKS_{0}_FINT_GITHUB', steps.environment.outputs.result)] }}"
 
-      - uses: azure/use-kubelogin@v1
+      - name: Setup kubelogin
+        uses: azure/use-kubelogin@v1
         with:
           kubelogin-version: 'v0.0.32'
 
       - name: Set the target cluster
-        uses: azure/aks-set-context@v4
+        uses: azure/aks-set-context@v5.0.1
         with:
           cluster-name: ${{ env.CLUSTER_NAME }}
           resource-group: ${{ steps.rg.outputs.result }}
@@ -120,10 +130,8 @@ jobs:
           use-kubelogin: 'true'
 
       - name: Deploy to ${{ env.CLUSTER_NAME }}
-        uses: azure/k8s-deploy@v5.0.3
+        uses: azure/k8s-deploy@v7.0.1
         with:
           manifests: ${{ steps.bake.outputs.manifestsBundle }}
-          images: |
-            ${{ steps.meta.outputs.tags }}
           namespace: ${{ env.ORG }}
           action: deploy
