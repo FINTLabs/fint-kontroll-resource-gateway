@@ -59,13 +59,6 @@ jobs:
             return `${a[1]}`
           result-encoding: string
 
-      - name: Print deployment information
-        run: |
-          echo "Cluster: $CLUSTER_NAME"
-          echo "Resource group: ${{ steps.rg.outputs.result }}"
-          echo "Environment: ${{ steps.environment.outputs.result }}"
-          echo "OrgId: $ORG"
-
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
 
@@ -76,7 +69,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata (tags, labels) for Docker
+      - name: Extract metadata for Docker
         id: meta
         uses: docker/metadata-action@v6.2.0
         with:
@@ -106,17 +99,7 @@ jobs:
         run: |
           IMAGE_REPOSITORY="${IMAGE%:*}"
 
-          echo "Expected image: $IMAGE"
-          echo "Image repository: $IMAGE_REPOSITORY"
-          echo "Manifest file: $MANIFEST"
-
-          echo "Images before replacement:"
-          grep -n 'image:' "$MANIFEST"
-
           sed -i "s|${IMAGE_REPOSITORY}:latest|${IMAGE}|g" "$MANIFEST"
-
-          echo "Images after replacement:"
-          grep -n 'image:' "$MANIFEST"
 
           if ! grep -Fq "$IMAGE" "$MANIFEST"; then
             echo "::error::Expected image not found in baked manifest"
@@ -127,8 +110,6 @@ jobs:
             echo "::error::Manifest still contains latest image"
             exit 1
           fi
-
-          echo "Image replacement and verification successful"
 
       - name: Azure login
         uses: azure/login@v3.1.0
@@ -141,7 +122,6 @@ jobs:
           kubelogin-version: 'v0.0.32'
 
       - name: Set the target cluster
-        id: aks-context
         uses: azure/aks-set-context@v5.0.1
         with:
           cluster-name: ${{ env.CLUSTER_NAME }}
@@ -149,30 +129,9 @@ jobs:
           admin: 'true'
           use-kubelogin: 'true'
 
-      - name: Verify Kubernetes context
-        run: |
-          echo "KUBECONFIG: $KUBECONFIG"
-          kubectl config current-context
-          kubectl get namespace "$ORG"
-
       - name: Deploy to ${{ env.CLUSTER_NAME }}
         uses: azure/k8s-deploy@v7.0.1
         with:
           manifests: ${{ steps.bake.outputs.manifestsBundle }}
           namespace: ${{ env.ORG }}
           action: deploy
-
-      - name: Debug deployed images
-        if: ${{ always() && steps.aks-context.outcome == 'success' }}
-        run: |
-          echo "Deployments:"
-          kubectl get deployments -n "$ORG" \
-            -o custom-columns='NAME:.metadata.name,IMAGE:.spec.template.spec.containers[*].image'
-
-          echo "ReplicaSets:"
-          kubectl get replicasets -n "$ORG" \
-            -o custom-columns='NAME:.metadata.name,IMAGE:.spec.template.spec.containers[*].image'
-
-          echo "Pods:"
-          kubectl get pods -n "$ORG" \
-            -o custom-columns='NAME:.metadata.name,IMAGE:.spec.containers[*].image'
