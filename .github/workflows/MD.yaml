@@ -150,12 +150,19 @@ jobs:
           kubelogin-version: 'v0.0.32'
 
       - name: Set the target cluster
+        id: aks-context
         uses: azure/aks-set-context@v5.0.1
         with:
           cluster-name: ${{ env.CLUSTER_NAME }}
           resource-group: ${{ steps.rg.outputs.result }}
           admin: 'true'
           use-kubelogin: 'true'
+
+      - name: Verify Kubernetes context
+        run: |
+          echo "KUBECONFIG: $KUBECONFIG"
+          kubectl config current-context
+          kubectl get namespace "$ORG"
 
       - name: Deploy to ${{ env.CLUSTER_NAME }}
         uses: azure/k8s-deploy@v7.0.1
@@ -165,7 +172,7 @@ jobs:
           action: deploy
 
       - name: Debug deployed images
-        if: always()
+        if: ${{ always() && steps.aks-context.outcome == 'success' }}
         run: |
           echo "Deployments:"
           kubectl get deployments -n "$ORG" \
